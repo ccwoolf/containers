@@ -1,0 +1,62 @@
+name: Build and push images
+
+on:
+  pull_request:
+    paths: &paths
+      - "images/**"
+      - flake.nix
+      - flake.lock
+      - .github/workflows/build.yaml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.list.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - id: list
+        run: |
+          echo "images=$(nix eval --json .#packages.x86_64-linux --apply builtins.attrNames)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: discover
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-${{ matrix.image }}-${{ github.ref }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.discover.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build
+        run: nix build ".#${{ matrix.image }}" -o result
+      - name: Push version tags
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          name=$(nix eval --raw ".#${IMAGE}.imageName")
+          version=$(nix eval --raw ".#${IMAGE}.imageTag")
+          minor=${version%.*}
+          major=${version%%.*}
+          printf '%s' "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "$version" "$minor" "$major" latest; do
+            skopeo copy "docker-archive:result" "docker://$name:$tag"
+          done
