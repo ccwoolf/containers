@@ -1,6 +1,6 @@
 { pkgs, ... }:
 let
-  version = "0.1.0";
+  version = "0.2.0";
 
   script = pkgs.runCommand "enable-discards" { } ''
     install -Dm755 ${./enable-discards.sh} $out/bin/enable-discards
@@ -11,10 +11,10 @@ pkgs.dockerTools.buildLayeredImage {
   tag = version;
   contents = [
     script
-    pkgs.dockerTools.binSh
+    pkgs.bashNonInteractive
     pkgs.cryptsetup
+    pkgs.inotify-tools
     pkgs.coreutils
-    pkgs.gnugrep
   ];
   config = {
     Entrypoint = [ "/bin/enable-discards" ];
